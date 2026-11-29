@@ -126,11 +126,46 @@ def report(c, user, period, day, start, end):
         'partner_name': partner['teacher_name'] or 'Vincent', 'percent_bp': percent,
         'revenue_cents': partner['revenue_cents'], 'cost_cents': partner['shared_cost_cents'],
         'profit_cents': profit, 'share_cents': partner['share_cents'], 'helen_share_cents': helen_share,
-        'lines': view['lines'], 'costs': view['costs'],
+        'lines': view['lines'], 'costs': view['costs'], 'other_costs': view['other_costs'],
+        'lesson_share_cents': view['lesson_share_cents'], 'other_share_cents': view['other_share_cents'],
+        'rounding_cents': view['rounding_cents'], 'checks_out': view['checks_out'],
         'students': sorted(students.values(), key=lambda row: (row['name'],)),
         'months': _months(c, lessons, start, end, partner['rules']),
         'roster': roster, 'rules': partner['rules'],
     }
+
+
+def log_november_rows(c):
+    """Print the November 2026 dividend parts once. Does not change lesson or pay rows."""
+    key = 'share_layout_november_2026_v1'
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_meta'").fetchone():
+        return
+    if c.execute('SELECT 1 FROM app_meta WHERE key=?', (key,)).fetchone():
+        return
+    owner = None
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='organization_owners'").fetchone():
+        owner = c.execute('SELECT user_id FROM organization_owners ORDER BY user_id LIMIT 1').fetchone()
+    if not owner:
+        return
+    try:
+        data = report(c, {'id': owner['user_id'], 'role': 'owner'}, 'custom', None, '2026-11-01', '2026-11-30')
+    except Exception as exc:
+        print('2026-11 分红没有列出来：%s' % exc, file=__import__('sys').stderr, flush=True)
+        return
+    lines = [
+        '2026-11 分红 课的分红 %.2f 其他成本的30%% %.2f 四舍五入 %d 分 Vincent分红 %.2f 对得上 %s' % (
+            data['lesson_share_cents'] / 100, data['other_share_cents'] / 100, data['rounding_cents'],
+            data['share_cents'] / 100, '是' if data['checks_out'] else '否'),
+    ]
+    for line in data['lines']:
+        income = '' if not line['fee_known'] else '%.2f' % ((line['revenue_cents'] or 0) / 100)
+        lines.append('课 %s %s %s 收入 %s 分红 %.2f' % (
+            line['date'], line['student_name'], line['lesson'], income, line['share_cents'] / 100))
+    for cost in data['other_costs']:
+        lines.append('其他成本 %s %s 金额 %.2f 分红 %.2f' % (
+            cost['date'], cost['label'], cost['amount_cents'] / 100, cost['share_cents'] / 100))
+    print('\n'.join(lines), file=__import__('sys').stderr, flush=True)
+    c.execute('INSERT INTO app_meta(key, value) VALUES(?,?)', (key, '1'))
 
 
 def csv_bytes(data):
@@ -146,7 +181,11 @@ def csv_bytes(data):
         writer.writerow([line['date'], line['student_name'], line['lesson'],
             '' if not line['fee_known'] else line['revenue_cents'] / 100, line['share_cents'] / 100])
     writer.writerow([])
-    writer.writerow(['日期', '成本', '金额'])
-    for cost in data['costs']:
-        writer.writerow([cost['date'], cost['label'], cost['amount_cents'] / 100])
+    writer.writerow(['其他成本'])
+    writer.writerow(['日期', '名称', '金额', 'Vincent 30%'])
+    for cost in data.get('other_costs') or data.get('costs') or []:
+        writer.writerow([cost['date'], cost['label'], cost['amount_cents'] / 100, (cost.get('share_cents') or 0) / 100])
+    writer.writerow(['其他成本的 30%', (data.get('other_share_cents') or 0) / 100])
+    writer.writerow(['课的分红', (data.get('lesson_share_cents') or 0) / 100,
+        '四舍五入', (data.get('rounding_cents') or 0) / 100, 'Vincent 分红', data['share_cents'] / 100])
     return buffer.getvalue().encode('utf-8-sig')

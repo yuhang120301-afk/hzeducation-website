@@ -195,8 +195,11 @@ class PayCalculationTests(unittest.TestCase):
         self.assertNotEqual(partner['share_cents'], 3000)
         self.assertEqual([line['student_id'] for line in partner['lines']], [new_student])
         view = payroll.public_profit_share(partner)
-        self.assertEqual(sum(line['share_cents'] for line in view['lines']), partner['share_cents'])
-        self.assertEqual(view['lines'][0]['share_cents'], 1500)
+        self.assertEqual(view['lines'][0]['share_cents'], 1800)
+        self.assertEqual(view['other_share_cents'], 300)
+        self.assertEqual(view['lesson_share_cents'] - view['other_share_cents'] + view['rounding_cents'], partner['share_cents'])
+        self.assertTrue(view['checks_out'])
+        self.assertEqual(view['other_costs'][0]['label'], '房租')
 
     def test_dividend_rows_keep_each_lessons_profit_and_still_add_up(self):
         teacher = self.teacher('Vincent')
@@ -210,17 +213,25 @@ class PayCalculationTests(unittest.TestCase):
         partner = self.pay('2033-11-01', '2033-11-30')['partner']
         self.assertEqual(partner['share_cents'], 2400)
         view = payroll.public_profit_share(partner)
-        self.assertEqual([line['share_cents'] for line in view['lines']], [1600, 800])
-        self.assertEqual(sum(line['share_cents'] for line in view['lines']), partner['share_cents'])
+        self.assertEqual([line['share_cents'] for line in view['lines']], [1800, 900])
+        self.assertEqual(view['other_costs'][0]['amount_cents'], 1000)
+        self.assertEqual(view['other_costs'][0]['share_cents'], 300)
+        self.assertEqual(view['lesson_share_cents'] - view['other_share_cents'] + view['rounding_cents'], 2400)
+        self.assertTrue(view['checks_out'])
         odd = [
             {'fee_cents': 101, 'fee_known': True, 'pay_cents': 0, 'percent_bp': 3000},
             {'fee_cents': 101, 'fee_known': True, 'pay_cents': 0, 'percent_bp': 3000},
             {'fee_cents': 101, 'fee_known': True, 'pay_cents': 0, 'percent_bp': 3000},
         ]
         total = payroll.signed_mul_div(303, 3000, 10000)
-        parts = payroll.line_share_cents(odd, total)
-        self.assertEqual(sum(parts), total)
-        self.assertNotEqual(sum(payroll.signed_mul_div(101, 3000, 10000) for _ in odd), total)
+        pure = payroll.line_share_cents(odd)
+        self.assertEqual(pure, [30, 30, 30])
+        self.assertNotEqual(sum(pure), total)
+        rounded = payroll.public_profit_share({'lines': odd, 'share_cents': total, 'percent_bp': 3000, 'rules': [], 'costs': [],
+            'revenue_cents': 303, 'shared_cost_cents': 0, 'remainder_cents': 303})
+        self.assertEqual(rounded['rounding_cents'], total - sum(pure))
+        self.assertTrue(rounded['checks_out'])
+        self.assertEqual([line['share_cents'] for line in rounded['lines']], [30, 30, 30])
 
     def test_partner_share_is_zero_when_remainder_is_negative(self):
         tid, sid = self.teacher('Vincent'), self.student('新学生')
@@ -427,7 +438,10 @@ class PayCalculationTests(unittest.TestCase):
         self.assertEqual(own['profit_share']['revenue_cents'], board['revenue_cents'])
         self.assertEqual(own['profit_share']['cost_cents'], board['cost_cents'])
         self.assertEqual(own['profit_share']['share_cents'], board['vincent_cents'])
-        self.assertEqual(sum(line['share_cents'] for line in own['profit_share']['lines']), 1500)
+        shown = own['profit_share']
+        self.assertEqual(sum(line['share_cents'] for line in shown['lines']), 1800)
+        self.assertEqual(shown['lesson_share_cents'] - shown['other_share_cents'] + shown['rounding_cents'], 1500)
+        self.assertTrue(shown['checks_out'])
         self.assertNotIn('我的学生甲', json.dumps(own))
         self.assertNotIn('我的学生甲', json.dumps(share['lines']) + json.dumps(share['students']) + json.dumps(share['costs']))
         self.assertNotIn('profit_share', other)
@@ -647,7 +661,7 @@ class PayCalculationTests(unittest.TestCase):
         page = Path(__file__).resolve().parent.joinpath('static')
         self.assertIn('data-maths-subject', (page / 'pay.js').read_text())
         self.assertIn('name="is_maths"', (page / 'teaching.js').read_text())
-        self.assertIn('20261129rate', (page / 'index.html').read_text())
+        self.assertIn('20261129rows', (page / 'index.html').read_text())
 
     def test_original_tick_is_maths_only(self):
         import json
@@ -794,6 +808,8 @@ class PayCalculationTests(unittest.TestCase):
         self.assertIn('Helen工作室', script)
         self.assertIn('Helen工作室收入', script)
         self.assertIn('Helen工作室 分红', script)
+        self.assertIn('其他成本', script)
+        self.assertIn('Vincent 分红 = 课的分红', script)
         self.assertNotIn('我的学生收入', script)
         self.assertNotIn('我的学生上过的课', script)
         self.assertNotIn('HMS 工资', script)

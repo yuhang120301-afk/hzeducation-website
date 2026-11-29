@@ -844,51 +844,18 @@ def partner_section(c, lessons, teachers, start, end):
         'rules': [{k: r[k] for k in ('id','teacher_id','teacher_name','percent_bp','effective_from','note')} for r in rules]}
 
 
-def _spread_by_fee(lines, amount):
-    """Split an amount across lessons by fee. The last priced lesson takes the remainder."""
-    amount = int(amount or 0)
-    weights = []
-    for line in lines:
-        fee = int(line.get('fee_cents') or 0) if line.get('fee_known') and int(line.get('fee_cents') or 0) > 0 else 0
-        weights.append(fee)
-    count = len(lines)
-    if count == 0:
-        return []
-    total = sum(weights)
-    if total <= 0:
-        shares = [0] * count
-        shares[-1] = amount
-        return shares
-    last = max(index for index, weight in enumerate(weights) if weight > 0)
-    shares = []
-    allocated = 0
-    for index, weight in enumerate(weights):
-        if index == last:
-            shares.append(amount - allocated)
-        elif weight <= 0:
-            shares.append(0)
-        else:
-            part = signed_mul_div(amount, weight, total)
-            allocated += part
-            shares.append(part)
-    return shares
+def line_share_cents(lines, _share_cents=None):
+    """Each lesson row is only (its income − its own teacher wage) × its percent.
 
-
-def line_share_cents(lines, share_cents):
-    """Each row is (that lesson's income − its teacher wage) × its percent.
-
-    Shared costs that are not already that lesson's wage sit inside share_cents.
-    They are spread by fee. Rounding is adjusted so the rows add up to share_cents,
-    which stays (income − costs) × the partner percent.
+    Shared costs are not folded into these rows.
     """
-    bases = []
+    shares = []
     for line in lines:
         percent = int(line.get('percent_bp') or 0)
         fee = int(line.get('fee_cents') or 0) if line.get('fee_known') else 0
         pay = int(line.get('pay_cents') or 0)
-        bases.append(signed_mul_div(fee - pay, percent, 10000))
-    spread = _spread_by_fee(lines, int(share_cents or 0) - sum(bases))
-    return [base + part for base, part in zip(bases, spread)]
+        shares.append(signed_mul_div(fee - pay, percent, 10000))
+    return shares
 
 
 def hide_student_origin(teachers):
@@ -902,28 +869,58 @@ def hide_student_origin(teachers):
 
 
 def public_profit_share(partner):
-    """What the partner teacher may see. Ticked students' maths lessons are already left out."""
+    """What the partner teacher may see. Ticked students' maths lessons are already left out.
+
+    Lesson rows are (income − that lesson's wage) × the percent. Other shared
+    costs are listed on their own. A one-cent rounding figure makes
+    lesson rows − other costs' share + rounding equal the month total.
+    """
+    rules = partner.get('rules') or []
+    fallback = int(partner.get('percent_bp') or 0)
     lines = partner['lines']
-    parts = line_share_cents(lines, partner['share_cents'])
+    parts = line_share_cents(lines)
     safe = []
     for line, part in zip(lines, parts):
         safe.append({
-            'date': line['date'],
-            'student_name': line['student_name'],
+            'date': line.get('date') or '',
+            'student_name': line.get('student_name') or '',
             'lesson': line.get('title') or line.get('course') or '',
             'revenue_cents': line['fee_cents'] if line['fee_known'] else None,
             'fee_known': bool(line['fee_known']),
             'share_cents': part,
         })
+    other = []
+    for cost in partner.get('costs') or []:
+        if cost.get('kind') == 'teaching_wage':
+            continue
+        day = str(cost.get('date') or '')
+        percent = percent_bp_on(rules, day) if rules else 0
+        if not percent:
+            percent = fallback
+        amount = int(cost.get('amount_cents') or 0)
+        other.append({
+            'date': day,
+            'label': cost.get('label') or '',
+            'amount_cents': amount,
+            'share_cents': signed_mul_div(amount, percent, 10000),
+        })
+    lesson_total = sum(line['share_cents'] for line in safe)
+    other_total = sum(item['share_cents'] for item in other)
+    share_cents = int(partner.get('share_cents') or 0)
+    rounding = share_cents - (lesson_total - other_total)
     return {
         'percent_bp': partner['percent_bp'],
         'revenue_cents': partner['revenue_cents'],
         'cost_cents': partner['shared_cost_cents'],
         'remainder_cents': partner['remainder_cents'],
-        'share_cents': partner['share_cents'],
+        'share_cents': share_cents,
         'lines': safe,
-        'costs': [{'date': cost['date'], 'label': cost['label'], 'amount_cents': cost['amount_cents']}
-            for cost in partner['costs'] if cost.get('kind') != 'free_lesson'],
+        'costs': other,
+        'other_costs': other,
+        'lesson_share_cents': lesson_total,
+        'other_share_cents': other_total,
+        'rounding_cents': rounding,
+        'checks_out': lesson_total - other_total + rounding == share_cents,
     }
 
 

@@ -109,7 +109,7 @@ class AdminPermissionTests(unittest.TestCase):
         self.assertNotIn('placeholder="手机号，例如 0412 345 678"', text)
         self.assertIn('请用您登记的手机号登录（04 开头）', text)
         self.assertNotIn('例如 +61 412 345 678', text.split('login-form')[1].split('</form>')[0])
-        self.assertIn('?v=20261129rate', (Path(__file__).with_name('static') / 'index.html').read_text())
+        self.assertIn('?v=20261129rows', (Path(__file__).with_name('static') / 'index.html').read_text())
 
 
 if __name__ == '__main__':
