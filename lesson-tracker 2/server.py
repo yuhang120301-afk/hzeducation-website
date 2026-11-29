@@ -239,6 +239,8 @@ def _create_base_tables(c):
             merge_confirmed_pairs.run(c, DB_PATH)
             import edward_nominal
             edward_nominal.run(c, DB_PATH)
+            import dividend
+            dividend.log_november_rows(c)
         except Exception:
             logging.exception('Atticus maths correction failed')
         try:

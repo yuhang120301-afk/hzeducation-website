@@ -212,6 +212,11 @@ def statement(c, user, period, day, start, end):
         'hms_fee_cents': own['helen_fee_cents'],
         'total_cents': total,
         'lines': share_view['lines'],
+        'other_costs': share_view['other_costs'],
+        'lesson_share_cents': share_view['lesson_share_cents'],
+        'other_share_cents': share_view['other_share_cents'],
+        'rounding_cents': share_view['rounding_cents'],
+        'checks_out': share_view['checks_out'],
         'costs': [{
             'date': cost.get('date') or '', 'label': cost.get('label') or '',
             'amount_cents': cost.get('amount_cents') or 0,
