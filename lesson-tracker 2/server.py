@@ -237,6 +237,8 @@ def _create_base_tables(c):
             delete_test_student.run(c, DB_PATH)
             import merge_confirmed_pairs
             merge_confirmed_pairs.run(c, DB_PATH)
+            import edward_nominal
+            edward_nominal.run(c, DB_PATH)
         except Exception:
             logging.exception('Atticus maths correction failed')
         try:
@@ -980,6 +982,11 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path == '/api/prices/legacy':
                     c.execute('BEGIN IMMEDIATE')
                     result = pricing.save_legacy_price(c, user, data)
+                    c.commit()
+                    return self.response(200, result)
+                if self.path == '/api/students/nominal':
+                    c.execute('BEGIN IMMEDIATE')
+                    result = pricing.set_nominal_hours(c, user, data)
                     c.commit()
                     return self.response(200, result)
                 if self.path == '/api/prices/quote':

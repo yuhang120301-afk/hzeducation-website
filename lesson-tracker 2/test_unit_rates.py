@@ -101,6 +101,29 @@ class UnitRateTests(unittest.TestCase):
             page = pricing.unit_price_page(c, owner)
             self.assertTrue(any(row['student_id'] == sid and row['hourly_label'] == '$80.00/小时' for row in page['rows']))
 
+    def test_nominal_length_prices_the_whole_pack_at_one_and_a_half_hours(self):
+        sid = self._person('Edward', '新加坡数学')
+        self._pack(sid, 13, 1, 170000, 75)
+        owner = {'id': 1, 'role': 'owner'}
+        with server.connect() as c:
+            before = next(item for item in pricing.list_course_rates(c) if item['student_id'] == sid)
+            kept = before['remaining_cents']
+            self.assertEqual(before['hourly_label'], '$97.14/小时')
+            with self.assertRaises(AccessError):
+                pricing.set_nominal_hours(c, {'id': 2, 'role': 'admin'}, {'student_id': sid, 'hours': '1.5'})
+            pricing.set_nominal_hours(c, owner, {'student_id': sid, 'hours': '1.5'})
+            c.commit()
+            row = next(item for item in pricing.list_course_rates(c) if item['student_id'] == sid)
+            page = pricing.unit_price_page(c, owner)
+        shown = next(item for item in page['rows'] if item['student_id'] == sid)
+        self.assertEqual(row['hourly_label'], '$80.95/小时')
+        self.assertEqual(row['per_lesson_label'], '$121.43/节')
+        self.assertEqual(row['minutes_label'], '1.5 小时')
+        self.assertIn('每次按 1.5 小时计', row['hint'])
+        self.assertEqual(row['remaining_cents'], kept)
+        self.assertEqual(shown['hourly_label'], '$80.95/小时')
+        self.assertEqual(shown['minutes'], 90)
+
     def test_the_page_and_cards_are_boss_only_in_the_client(self):
         root = Path(__file__).resolve().parent
         app = (root / 'static' / 'app.js').read_text()

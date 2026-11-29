@@ -171,6 +171,9 @@ def ensure_enrolment_price(c):
     cols = {r['name'] for r in c.execute('PRAGMA table_info(students)')}
     if 'custom_hourly_cents' not in cols:
         c.execute('ALTER TABLE students ADD COLUMN custom_hourly_cents INTEGER')
+    cols = {r['name'] for r in c.execute('PRAGMA table_info(students)')}
+    if 'nominal_minutes' not in cols:
+        c.execute('ALTER TABLE students ADD COLUMN nominal_minutes INTEGER')
 
 
 def enrolment_hourly(student):
@@ -1337,9 +1340,48 @@ def _aud(cents):
     return f'{sign}${cents // 100}.{cents % 100:02d}'
 
 
+def nominal_minutes_of(student):
+    """Hours the boss asked this course to count as. 0 means use the real length."""
+    if not student:
+        return 0
+    keys = student.keys() if hasattr(student, 'keys') else ()
+    if 'nominal_minutes' not in keys:
+        return 0
+    return _safe_int(student['nominal_minutes'], 0) or 0
+
+
+def set_nominal_hours(c, user, data):
+    """Save the display length for one course. It does not change hours, fees or pay."""
+    import accounting
+    accounting.require_owner(user)
+    ensure_enrolment_price(c)
+    sid = int(data.get('student_id') or 0)
+    row = c.execute('SELECT id FROM students WHERE id=?', (sid,)).fetchone()
+    if not row:
+        raise ValueError('这门课不存在，请刷新页面。')
+    raw = str(data.get('hours') if data.get('hours') is not None else '').strip()
+    if not raw:
+        c.execute('UPDATE students SET nominal_minutes=NULL WHERE id=?', (sid,))
+        return {'ok': True, 'nominal_minutes': None}
+    try:
+        hours = Decimal(raw)
+    except InvalidOperation:
+        raise ValueError('请填写每次按多少小时计，例如 1.5。')
+    if hours <= 0 or hours > 8:
+        raise ValueError('请填写每次按多少小时计，例如 1.5。')
+    minutes = int((hours * Decimal(60)).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    if minutes <= 0:
+        raise ValueError('请填写每次按多少小时计，例如 1.5。')
+    c.execute('UPDATE students SET nominal_minutes=? WHERE id=?', (minutes, sid))
+    return {'ok': True, 'nominal_minutes': minutes}
+
+
 def _rate_minutes(c, student, batch):
     try:
         student = dict(student)
+        nominal = nominal_minutes_of(student)
+        if nominal > 0:
+            return nominal
         stored = _safe_int(batch.get('lesson_minutes') if batch else None, 0) or 0
         if stored > 0:
             return stored
@@ -1433,6 +1475,10 @@ def course_rate(c, student):
             continue
         if hourly != chosen['hourly'] and not hint:
             hint = f'后面还有一包 {_aud(hourly)}/小时'
+    nominal = nominal_minutes_of(student)
+    if nominal > 0:
+        counted = f'每次按 {length_label(nominal)}计'
+        hint = f'{hint} {counted}'.strip() if hint else counted
     left_units = sum(int(pack['paid_left'] or 0) + int(pack['gift_left'] or 0) for pack in packs)
     if not packs:
         left_units = int(student.get('balance') or 0)
