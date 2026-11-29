@@ -813,7 +813,8 @@ def partner_section(c, lessons, teachers, start, end):
                 'minutes': lesson['minutes'], 'lesson_id': lesson['lesson_id'], 'title': lesson['title'],
                 'teacher_id': lesson['teacher_id'], 'teacher_name': lesson['teacher_name'],
                 'student_id': line['student_id'], 'student_name': line['student_name'], 'course': line['course'],
-                'fee_cents': line['fee_cents'], 'fee_known': line['fee_known'], 'pay_cents': pay})
+                'fee_cents': line['fee_cents'], 'fee_known': line['fee_known'], 'pay_cents': pay,
+                'percent_bp': percent})
     shared_total, shared_details = costs_for(c, start, end, shared_only=True)
     wage_total, wage_details, helen_wage = institution_wage_costs(lessons)
     free_total, free_details = free_lesson_wage_costs(lessons)
@@ -843,20 +844,51 @@ def partner_section(c, lessons, teachers, start, end):
         'rules': [{k: r[k] for k in ('id','teacher_id','teacher_name','percent_bp','effective_from','note')} for r in rules]}
 
 
-def line_share_cents(lines, share_cents):
-    """Spread the period share across counted lines in proportion to known fees."""
-    known = [(index, line) for index, line in enumerate(lines) if line['fee_known'] and (line['fee_cents'] or 0) > 0]
-    total = sum(line['fee_cents'] or 0 for _, line in known)
-    shares = [0] * len(lines)
+def _spread_by_fee(lines, amount):
+    """Split an amount across lessons by fee. The last priced lesson takes the remainder."""
+    amount = int(amount or 0)
+    weights = []
+    for line in lines:
+        fee = int(line.get('fee_cents') or 0) if line.get('fee_known') and int(line.get('fee_cents') or 0) > 0 else 0
+        weights.append(fee)
+    count = len(lines)
+    if count == 0:
+        return []
+    total = sum(weights)
+    if total <= 0:
+        shares = [0] * count
+        shares[-1] = amount
+        return shares
+    last = max(index for index, weight in enumerate(weights) if weight > 0)
+    shares = []
     allocated = 0
-    for number, (index, line) in enumerate(known):
-        if number == len(known) - 1:
-            part = share_cents - allocated
+    for index, weight in enumerate(weights):
+        if index == last:
+            shares.append(amount - allocated)
+        elif weight <= 0:
+            shares.append(0)
         else:
-            part = mul_div(share_cents, line['fee_cents'] or 0, total) if total else 0
+            part = signed_mul_div(amount, weight, total)
             allocated += part
-        shares[index] = part
+            shares.append(part)
     return shares
+
+
+def line_share_cents(lines, share_cents):
+    """Each row is (that lesson's income − its teacher wage) × its percent.
+
+    Shared costs that are not already that lesson's wage sit inside share_cents.
+    They are spread by fee. Rounding is adjusted so the rows add up to share_cents,
+    which stays (income − costs) × the partner percent.
+    """
+    bases = []
+    for line in lines:
+        percent = int(line.get('percent_bp') or 0)
+        fee = int(line.get('fee_cents') or 0) if line.get('fee_known') else 0
+        pay = int(line.get('pay_cents') or 0)
+        bases.append(signed_mul_div(fee - pay, percent, 10000))
+    spread = _spread_by_fee(lines, int(share_cents or 0) - sum(bases))
+    return [base + part for base, part in zip(bases, spread)]
 
 
 def hide_student_origin(teachers):

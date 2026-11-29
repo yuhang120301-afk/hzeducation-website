@@ -194,6 +194,33 @@ class PayCalculationTests(unittest.TestCase):
         self.assertEqual(partner['teaching_pay_cents'], data['teachers'][0]['total_pay_cents'])
         self.assertNotEqual(partner['share_cents'], 3000)
         self.assertEqual([line['student_id'] for line in partner['lines']], [new_student])
+        view = payroll.public_profit_share(partner)
+        self.assertEqual(sum(line['share_cents'] for line in view['lines']), partner['share_cents'])
+        self.assertEqual(view['lines'][0]['share_cents'], 1500)
+
+    def test_dividend_rows_keep_each_lessons_profit_and_still_add_up(self):
+        teacher = self.teacher('Vincent')
+        first = self.student('Edward')
+        second = self.student('Miya')
+        self.confirmed(teacher, first, '2033-11-02', '16:00', '17:15', 100, self.package(first, 1, 10000))
+        self.confirmed(teacher, second, '2033-11-03', '16:00', '17:45', 100, self.package(second, 1, 5000))
+        self.rule(teacher, 'percent', 40)
+        self.partner(teacher, 30)
+        self.c.execute("INSERT INTO cost_entries(cost_date,label,amount_cents,shared,created_by) VALUES('2033-11-01','房租',1000,1,1)")
+        partner = self.pay('2033-11-01', '2033-11-30')['partner']
+        self.assertEqual(partner['share_cents'], 2400)
+        view = payroll.public_profit_share(partner)
+        self.assertEqual([line['share_cents'] for line in view['lines']], [1600, 800])
+        self.assertEqual(sum(line['share_cents'] for line in view['lines']), partner['share_cents'])
+        odd = [
+            {'fee_cents': 101, 'fee_known': True, 'pay_cents': 0, 'percent_bp': 3000},
+            {'fee_cents': 101, 'fee_known': True, 'pay_cents': 0, 'percent_bp': 3000},
+            {'fee_cents': 101, 'fee_known': True, 'pay_cents': 0, 'percent_bp': 3000},
+        ]
+        total = payroll.signed_mul_div(303, 3000, 10000)
+        parts = payroll.line_share_cents(odd, total)
+        self.assertEqual(sum(parts), total)
+        self.assertNotEqual(sum(payroll.signed_mul_div(101, 3000, 10000) for _ in odd), total)
 
     def test_partner_share_is_zero_when_remainder_is_negative(self):
         tid, sid = self.teacher('Vincent'), self.student('新学生')
@@ -620,7 +647,7 @@ class PayCalculationTests(unittest.TestCase):
         page = Path(__file__).resolve().parent.joinpath('static')
         self.assertIn('data-maths-subject', (page / 'pay.js').read_text())
         self.assertIn('name="is_maths"', (page / 'teaching.js').read_text())
-        self.assertIn('20261128hint', (page / 'index.html').read_text())
+        self.assertIn('20261129rate', (page / 'index.html').read_text())
 
     def test_original_tick_is_maths_only(self):
         import json
